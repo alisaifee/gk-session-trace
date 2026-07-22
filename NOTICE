@@ -1,0 +1,8 @@
+traces (gk-session-trace) — Grok plugin
+Copyright contributors
+
+Uploads session exports to https://traces.algor.ist/
+Site / SPA source: https://github.com/indynull/traces
+
+Vendored viewer under viewer/assets/ is adapted from that project for optional
+local auto-load. Compaction field previews include snake_case Grok fields.

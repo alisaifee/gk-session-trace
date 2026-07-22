@@ -1,0 +1,21 @@
+{
+  "name": "traces",
+  "version": "1.1.0",
+  "description": "Automate Grok session export \u2192 upload to traces.algor.ist \u2192 report URL for the full interactive timeline (compaction included). Local viewer optional.",
+  "author": {
+    "name": "nooscraft",
+    "url": "https://github.com/nooscraft"
+  },
+  "homepage": "https://traces.algor.ist/",
+  "repository": "https://github.com/indynull/traces",
+  "license": "Apache-2.0",
+  "keywords": [
+    "traces",
+    "session",
+    "timeline",
+    "observability",
+    "export",
+    "compaction",
+    "viewer"
+  ]
+}

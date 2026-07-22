@@ -1,0 +1,73 @@
+---
+name: traces
+description: >
+  Package a Grok session export, upload it to https://traces.algor.ist, and
+  return the public report URL for the full interactive timeline (tools,
+  messages, compaction). Usage:
+  /traces [--session <id|latest|current>] [--local] [--open] [--title "..."]
+---
+
+# /traces — upload report → get share link
+
+**Default automation:** package the session → upload to
+[traces.algor.ist](https://traces.algor.ist/) (R2, ~7 days) → print the **full
+report URL**.
+
+Source app: https://github.com/indynull/traces
+
+## Resolve plugin paths
+
+```sh
+ROOT="${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}"
+```
+
+If `ROOT` is empty, find the installed `traces` plugin dir (`scripts/cli.py`).
+
+## Parse args
+
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `--session <id\|latest\|current>` | `latest` | Export id, live session, path, or current env session |
+| `--local` | off | **Do not upload** — open loopback SPA only |
+| `--open` | off | Open the report (or local) URL in the browser |
+| `--title "..."` | from summary | Title stored with the share |
+| `--ttl-days N` | server default (~7) | 1–30 days |
+
+`latest` = newest `~/.grok/trace-exports/*.tar.gz`, else newest live session.
+When `GROK_SESSION_ID` is set, `latest`/`current` prefer that session.
+
+## Run (default = cloud report)
+
+```sh
+python3 "$ROOT/scripts/cli.py" report \
+  --session "${SESSION:-latest}" \
+  ${TITLE:+--title "$TITLE"} \
+  ${TTL:+--ttl-days "$TTL"} \
+  ${OPEN:+--open}
+```
+
+**Local only** (if user passed `--local`):
+
+```sh
+python3 "$ROOT/scripts/cli.py" open \
+  --session "${SESSION:-latest}" \
+  ${OPEN:+} ${NO_BROWSER:---no-browser}
+```
+
+(When `--local` without `--open`, still open the browser unless they asked not to.)
+
+## What to tell the user
+
+Always surface these fields from the CLI output prominently:
+
+1. **Report URL** — `https://traces.algor.ist/s/...` (the full interactive timeline)
+2. **Expires** — ~7 days on R2
+3. **Delete URL** — private; only way to remove early
+
+Remind once: the link is **public**; the export may contain prompts, paths, and tool I/O.
+
+## Constraints
+
+- Default path **uploads**. Use `--local` when they want offline-only.
+- Do not invent events. Compaction rows come from `updates.jsonl`.
+- Prefer pasting the report URL as a clickable markdown link.
