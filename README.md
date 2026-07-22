@@ -48,12 +48,22 @@ Read [ACCESS.md](./ACCESS.md) before `--trust` (default `/traces` **uploads**).
 
 ---
 
+## Session selection
+
+| Alias | Meaning |
+|-------|---------|
+| **`current`** (default) | This Grok conversation: `GROK_SESSION_ID` / `SESSION_ID`, else `~/.grok/active_sessions.json` (match parent PID, then cwd). Never falls back to an unrelated export. |
+| **`latest`** | Newest `~/.grok/trace-exports/*.tar.gz`, else newest live session. |
+| **`<id>` / path** | Explicit export id, live session id, or filesystem path. |
+
+Bare `/traces` in the TUI should share **this chat**. If resolution fails, the CLI exits with instructions instead of uploading a different export.
+
 ## Use inside the TUI
 
 | Command | What it does |
 |---------|----------------|
 | **`/traces`** | Package + **upload** → print report URL |
-| `/traces --session current` | Prefer the current Grok session |
+| `/traces --session latest` | Newest export on disk (not necessarily this chat) |
 | `/traces --session <id>` | Specific export or session id |
 | `/traces --open` | Also open the report in a browser |
 | `/traces --title "…"` | Set share title |
@@ -66,9 +76,10 @@ Read [ACCESS.md](./ACCESS.md) before `--trust` (default `/traces` **uploads**).
 ### Example TUI flow
 
 ```
-You:  /traces --session current
+You:  /traces
 Grok: TRACE REPORT READY
-      Report:  https://traces.algor.ist/s/019ee9ade60e-……
+      Session: 019f8af5-…
+      Report:  https://traces.algor.ist/s/019f8af5…-……
       Expires: … (~7 days on R2)
       Delete:  https://traces.algor.ist/d/… (private)
 ```
@@ -80,18 +91,19 @@ Open that report URL for the full interactive UI (same as uploading on the websi
 ## CLI (without the TUI)
 
 ```bash
-# Default automation: package → upload → report URL
-python3 scripts/cli.py report --session latest
+# Default automation: package *this* session → upload → report URL
+python3 scripts/cli.py report
 python3 scripts/cli.py report --session current --open
+python3 scripts/cli.py report --session latest          # newest export on disk
 python3 scripts/cli.py report --session 019f5f97-05a3-7d10-95f8-4f499adc013f
 
 # Local timeline only (127.0.0.1, no upload)
-python3 scripts/cli.py open --session latest
+python3 scripts/cli.py open
 
 # Discovery / history
 python3 scripts/cli.py list
 python3 scripts/cli.py history
-python3 scripts/cli.py inspect --session latest
+python3 scripts/cli.py inspect
 
 # Package only (no upload)
 python3 scripts/cli.py export --session <live-session-id>
@@ -173,7 +185,8 @@ gk-session-trace/
 
 ```bash
 python3 scripts/cli.py list
-python3 scripts/cli.py report --session latest
+python3 scripts/cli.py report                 # current session
+python3 -m unittest tests/test_resolve_current.py -v
 grok plugin validate .
 ```
 

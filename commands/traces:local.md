@@ -3,7 +3,7 @@ name: traces:local
 description: >
   Open a session export in the local timeline SPA (no upload). Same UI as
   traces.algor.ist on loopback only.
-  Usage: /traces:local [--session <id|latest>] [--port N]
+  Usage: /traces:local [--session <id|latest|current>] [--port N]
 ---
 
 # /traces:local
@@ -11,7 +11,7 @@ description: >
 ```sh
 ROOT="${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}"
 python3 "$ROOT/scripts/cli.py" open \
-  --session "${SESSION:-latest}" \
+  --session "${SESSION:-current}" \
   ${PORT:+--port "$PORT"}
 ```
 

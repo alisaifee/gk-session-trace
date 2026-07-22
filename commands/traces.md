@@ -9,7 +9,7 @@ description: >
 
 # /traces — upload report → get share link
 
-**Default automation:** package the session → upload to
+**Default automation:** package **this** session → upload to
 [traces.algor.ist](https://traces.algor.ist/) (R2, ~7 days) → print the **full
 report URL**.
 
@@ -27,20 +27,28 @@ If `ROOT` is empty, find the installed `traces` plugin dir (`scripts/cli.py`).
 
 | Flag | Default | Meaning |
 |------|---------|---------|
-| `--session <id\|latest\|current>` | `latest` | Export id, live session, path, or current env session |
+| `--session <id\|latest\|current>` | **`current`** | This Grok chat (env / active_sessions), or an explicit id / export |
 | `--local` | off | **Do not upload** — open loopback SPA only |
 | `--open` | off | Open the report (or local) URL in the browser |
 | `--title "..."` | from summary | Title stored with the share |
 | `--ttl-days N` | server default (~7) | 1–30 days |
 
-`latest` = newest `~/.grok/trace-exports/*.tar.gz`, else newest live session.
-When `GROK_SESSION_ID` is set, `latest`/`current` prefer that session.
+**Session aliases**
+
+- **`current`** (default) — resolve this conversation via `GROK_SESSION_ID` /
+  `SESSION_ID`, else `~/.grok/active_sessions.json` (parent PID chain, then cwd
+  match). Does **not** fall back to an unrelated export.
+- **`latest`** — newest `~/.grok/trace-exports/*.tar.gz`, else newest live
+  session. Use when you intentionally want the newest packaged export.
+
+If `current` cannot be resolved, fail with a clear error and ask for
+`--session <id>` or `--session latest`. Do not invent a different session.
 
 ## Run (default = cloud report)
 
 ```sh
 python3 "$ROOT/scripts/cli.py" report \
-  --session "${SESSION:-latest}" \
+  --session "${SESSION:-current}" \
   ${TITLE:+--title "$TITLE"} \
   ${TTL:+--ttl-days "$TTL"} \
   ${OPEN:+--open}
@@ -50,7 +58,7 @@ python3 "$ROOT/scripts/cli.py" report \
 
 ```sh
 python3 "$ROOT/scripts/cli.py" open \
-  --session "${SESSION:-latest}" \
+  --session "${SESSION:-current}" \
   ${OPEN:+} ${NO_BROWSER:---no-browser}
 ```
 
@@ -64,10 +72,13 @@ Always surface these fields from the CLI output prominently:
 2. **Expires** — ~7 days on R2
 3. **Delete URL** — private; only way to remove early
 
+Confirm the resolved **Session** / **Title** matches what the user intended.
+
 Remind once: the link is **public**; the export may contain prompts, paths, and tool I/O.
 
 ## Constraints
 
 - Default path **uploads**. Use `--local` when they want offline-only.
+- Default session is **current**, not the newest export on disk.
 - Do not invent events. Compaction rows come from `updates.jsonl`.
 - Prefer pasting the report URL as a clickable markdown link.

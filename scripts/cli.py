@@ -165,15 +165,222 @@ def list_live_sessions(limit: int = 40) -> list[dict[str, Any]]:
     return out[:limit]
 
 
+def active_sessions_path() -> Path:
+    return grok_home() / "active_sessions.json"
+
+
+def read_active_sessions() -> list[dict[str, Any]]:
+    path = active_sessions_path()
+    if not path.is_file():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    if not isinstance(data, list):
+        return []
+    return [e for e in data if isinstance(e, dict) and e.get("session_id")]
+
+
+def _pid_alive(pid: int) -> bool:
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        # Process exists but we cannot signal it.
+        return True
+    except OSError:
+        return False
+
+
+def _ancestor_pids(max_depth: int = 48) -> list[int]:
+    """Walk the parent PID chain starting at this process (Linux /proc)."""
+    pids: list[int] = []
+    pid = os.getpid()
+    for _ in range(max_depth):
+        if pid in pids:
+            break
+        pids.append(pid)
+        try:
+            with open(f"/proc/{pid}/status", encoding="utf-8") as f:
+                ppid = None
+                for line in f:
+                    if line.startswith("PPid:"):
+                        ppid = int(line.split()[1])
+                        break
+        except (OSError, ValueError):
+            break
+        if ppid is None or ppid <= 1 or ppid == pid:
+            break
+        pid = ppid
+    return pids
+
+
+def _env_session_id() -> Optional[str]:
+    for key in ("GROK_SESSION_ID", "SESSION_ID"):
+        raw = os.environ.get(key)
+        if raw and raw.strip():
+            return raw.strip()
+    return None
+
+
+def detect_current_session_id() -> Optional[str]:
+    """Best-effort id for the Grok session that owns this process / cwd.
+
+    Agent tool shells often lack GROK_SESSION_ID (hooks get it; bash tools may
+    not). Fall back to ~/.grok/active_sessions.json:
+      1) entry whose pid is in our parent chain
+      2) alive entry whose cwd exactly matches process cwd
+      3) alive entry with the longest cwd path-prefix match
+      4) the only alive active entry
+    Ambiguous multi-session cases without a cwd/pid match return None rather
+    than guessing a stale export.
+    """
+    env_id = _env_session_id()
+    if env_id:
+        return env_id
+
+    entries = read_active_sessions()
+    if not entries:
+        return None
+
+    ancestors = set(_ancestor_pids())
+    for e in entries:
+        try:
+            pid = int(e.get("pid"))
+        except (TypeError, ValueError):
+            continue
+        if pid in ancestors:
+            return str(e["session_id"])
+
+    alive: list[dict[str, Any]] = []
+    for e in entries:
+        try:
+            pid = int(e["pid"]) if e.get("pid") is not None else None
+        except (TypeError, ValueError):
+            pid = None
+        if pid is not None and not _pid_alive(pid):
+            continue
+        alive.append(e)
+
+    if not alive:
+        return None
+
+    try:
+        cwd = Path.cwd().resolve()
+    except OSError:
+        cwd = None
+
+    if cwd is not None:
+        exact: list[dict[str, Any]] = []
+        for e in alive:
+            raw = e.get("cwd")
+            if not raw:
+                continue
+            try:
+                if Path(str(raw)).expanduser().resolve() == cwd:
+                    exact.append(e)
+            except OSError:
+                continue
+        if exact:
+            exact.sort(key=lambda e: str(e.get("opened_at") or ""), reverse=True)
+            return str(exact[0]["session_id"])
+
+        best: Optional[dict[str, Any]] = None
+        best_len = -1
+        for e in alive:
+            raw = e.get("cwd")
+            if not raw:
+                continue
+            try:
+                scwd = Path(str(raw)).expanduser().resolve()
+                cwd.relative_to(scwd)
+            except (OSError, ValueError):
+                continue
+            n = len(str(scwd))
+            if n > best_len:
+                best_len = n
+                best = e
+        if best:
+            return str(best["session_id"])
+
+    if len(alive) == 1:
+        return str(alive[0]["session_id"])
+
+    return None
+
+
+def resolve_by_id(key: str, kind: Optional[str] = None) -> dict[str, Any]:
+    """Resolve a concrete session/export id (not latest/current aliases)."""
+    if kind in (None, "export"):
+        for row in list_export_tarballs():
+            if row["id"] == key or row["id"].startswith(key) or key in row["id"]:
+                return row
+        exp = trace_exports_dir() / f"{key}.tar.gz"
+        if exp.is_file():
+            return {
+                "kind": "export",
+                "id": key,
+                "path": str(exp),
+                "title": title_from_tarball(exp),
+                "mtime": _mtime(exp),
+                "size": exp.stat().st_size,
+            }
+
+    if kind in (None, "session"):
+        for row in list_live_sessions(limit=200):
+            if row["id"] == key or row["id"].startswith(key) or key in row["id"]:
+                return row
+        for summary in sessions_root().rglob("summary.json"):
+            if summary.parent.name == key or summary.parent.name.startswith(key):
+                d = summary.parent
+                return {
+                    "kind": "session",
+                    "id": d.name,
+                    "path": str(d),
+                    "title": "",
+                    "mtime": _mtime(d),
+                    "size": 0,
+                }
+
+    raise SystemExit(f"Could not resolve session/export: {key!r}")
+
+
 def resolve_target(session: str) -> dict[str, Any]:
-    """Resolve --session to export tarball or live session dir."""
-    session = (session or "latest").strip()
-    if session in ("latest", "last", ""):
-        # Prefer current Grok session if env is set and resolvable
-        env_id = os.environ.get("GROK_SESSION_ID") or os.environ.get("SESSION_ID")
+    """Resolve --session to export tarball or live session dir.
+
+    Defaults use ``current`` (this Grok chat). ``latest`` is export-first for
+    when you explicitly want the newest packaged tarball.
+    """
+    session = (session or "current").strip()
+
+    if session in ("current", "this"):
+        sid = detect_current_session_id()
+        if not sid:
+            raise SystemExit(
+                "Could not determine the current Grok session "
+                "(no GROK_SESSION_ID and no matching ~/.grok/active_sessions.json entry).\n"
+                "Pass --session <id>, or --session latest for the newest export."
+            )
+        try:
+            return resolve_by_id(sid)
+        except SystemExit:
+            raise SystemExit(
+                f"Detected current session id {sid!r} but found no live session "
+                f"dir or export for it under {sessions_root()} / {trace_exports_dir()}.\n"
+                "Pass --session <id> or --session latest."
+            ) from None
+
+    if session in ("latest", "last"):
+        # Optional convenience: if env points at a live session, prefer it.
+        env_id = _env_session_id()
         if env_id:
             try:
-                return resolve_target(env_id)
+                return resolve_by_id(env_id)
             except SystemExit:
                 pass
         exports = list_export_tarballs()
@@ -229,43 +436,7 @@ def resolve_target(session: str) -> dict[str, Any]:
     elif session.startswith("session:"):
         kind, key = "session", session.split(":", 1)[1]
 
-    if key in ("current", "this"):
-        env_id = os.environ.get("GROK_SESSION_ID") or os.environ.get("SESSION_ID")
-        if env_id:
-            key = env_id
-
-    if kind in (None, "export"):
-        for row in list_export_tarballs():
-            if row["id"] == key or row["id"].startswith(key) or key in row["id"]:
-                return row
-        exp = trace_exports_dir() / f"{key}.tar.gz"
-        if exp.is_file():
-            return {
-                "kind": "export",
-                "id": key,
-                "path": str(exp),
-                "title": title_from_tarball(exp),
-                "mtime": _mtime(exp),
-                "size": exp.stat().st_size,
-            }
-
-    if kind in (None, "session"):
-        for row in list_live_sessions(limit=200):
-            if row["id"] == key or row["id"].startswith(key) or key in row["id"]:
-                return row
-        for summary in sessions_root().rglob("summary.json"):
-            if summary.parent.name == key or summary.parent.name.startswith(key):
-                d = summary.parent
-                return {
-                    "kind": "session",
-                    "id": d.name,
-                    "path": str(d),
-                    "title": "",
-                    "mtime": _mtime(d),
-                    "size": 0,
-                }
-
-    raise SystemExit(f"Could not resolve session/export: {session!r}")
+    return resolve_by_id(key, kind=kind)
 
 
 # ---------------------------------------------------------------------------
@@ -654,8 +825,8 @@ def cmd_list(args: argparse.Namespace) -> int:
         title = r["title"] or "—"
         print(f"  {r['id'][:36]:36}  {ts}  {title}")
     print(
-        "\nReport (upload + link):  python3 scripts/cli.py report --session <id|latest>\n"
-        "Local only:              python3 scripts/cli.py open --session <id|latest>"
+        "\nReport (upload + link):  python3 scripts/cli.py report [--session current|latest|<id>]\n"
+        "Local only:              python3 scripts/cli.py open [--session current|latest|<id>]"
     )
     return 0
 
@@ -749,7 +920,7 @@ cmd_share = cmd_report
 def cmd_history(args: argparse.Namespace) -> int:
     path = shares_log()
     if not path.is_file():
-        print("No shares yet. Run: python3 scripts/cli.py report --session latest")
+        print("No shares yet. Run: python3 scripts/cli.py report  # current session")
         return 0
     rows = []
     for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
@@ -862,8 +1033,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     pr.add_argument(
         "--session",
-        default="latest",
-        help="latest | id | path | export:… | session:… | current",
+        default="current",
+        help="current (default) | latest | id | path | export:… | session:…",
     )
     pr.add_argument("--title", default="", help="Title stored with the share")
     pr.add_argument(
@@ -886,7 +1057,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     # Alias
     ps = sub.add_parser("share", help="Alias for report")
-    ps.add_argument("--session", default="latest")
+    ps.add_argument("--session", default="current")
     ps.add_argument("--title", default="")
     ps.add_argument("--ttl-days", type=int, default=None)
     ps.add_argument("--open", action="store_true")
@@ -898,19 +1069,19 @@ def build_parser() -> argparse.ArgumentParser:
     pl.set_defaults(func=cmd_list)
 
     po = sub.add_parser("open", help="Open the timeline viewer locally (no upload)")
-    po.add_argument("--session", default="latest")
+    po.add_argument("--session", default="current")
     po.add_argument("--port", type=int, default=DEFAULT_PORT)
     po.add_argument("--no-browser", action="store_true")
     po.set_defaults(func=cmd_open)
 
     pe = sub.add_parser("export", help="Package a live session as .tar.gz only")
-    pe.add_argument("--session", default="latest")
+    pe.add_argument("--session", default="current")
     pe.add_argument("--out", default="")
     pe.add_argument("--force-repackage", action="store_true")
     pe.set_defaults(func=cmd_export)
 
     pi = sub.add_parser("inspect", help="CLI summary of events + compaction")
-    pi.add_argument("--session", default="latest")
+    pi.add_argument("--session", default="current")
     pi.set_defaults(func=cmd_inspect)
 
     ph = sub.add_parser("history", help="Recent share URLs from this machine")

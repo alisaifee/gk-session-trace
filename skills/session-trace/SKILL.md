@@ -7,14 +7,21 @@ description: >
 
 # session-trace
 
-## Default: cloud report link
+## Default: cloud report link (current session)
 
 ```sh
 ROOT="${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}"
+python3 "$ROOT/scripts/cli.py" report --session current
+# explicit export or id:
 python3 "$ROOT/scripts/cli.py" report --session latest
-# or current session / explicit id:
-python3 "$ROOT/scripts/cli.py" report --session current --open
+python3 "$ROOT/scripts/cli.py" report --session <id> --open
 ```
+
+`current` (default) resolves this Grok conversation via `GROK_SESSION_ID` or
+`~/.grok/active_sessions.json` (parent PID / cwd). It does **not** fall back to
+an unrelated tarball under `trace-exports/`.
+
+Use `latest` only when the user wants the newest packaged export on disk.
 
 Returns:
 
@@ -34,13 +41,13 @@ Site source: https://github.com/indynull/traces
 ## Local only
 
 ```sh
-python3 "$ROOT/scripts/cli.py" open --session latest
+python3 "$ROOT/scripts/cli.py" open --session current
 ```
 
 ## Inspect / history
 
 ```sh
-python3 "$ROOT/scripts/cli.py" inspect --session latest
+python3 "$ROOT/scripts/cli.py" inspect --session current
 python3 "$ROOT/scripts/cli.py" history
 python3 "$ROOT/scripts/cli.py" list
 ```
